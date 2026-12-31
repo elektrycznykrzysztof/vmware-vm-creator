@@ -1,0 +1,19 @@
+name: vmcreator-test
+services:
+  db:
+    image: postgres:17-alpine
+    environment: {POSTGRES_PASSWORD: test-only, POSTGRES_DB: test}
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U postgres -d test"], interval: 2s, retries: 30}
+  vcsim:
+    # govmomi's vCenter API simulator, used to exercise the real pyVmomi adapter
+    image: vmware/vcsim:latest
+    command: ["-l", "0.0.0.0:8989"]
+  tests:
+    build: {context: ./backend, target: test}
+    environment:
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:test-only@db:5432/test
+      VCSIM_HOST: vcsim
+    depends_on:
+      db: {condition: service_healthy}
+      vcsim: {condition: service_started}

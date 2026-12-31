@@ -1,0 +1,90 @@
+name: vmcreator
+
+x-app: &app
+  build:
+    context: ./backend
+    target: runtime
+  image: vmcreator-backend:local
+  restart: unless-stopped
+  environment:
+    APP_MODE: ${APP_MODE:-vcenter}
+    MAX_ISO_BYTES: ${MAX_ISO_BYTES:-8589934592}
+    MIN_FREE_BYTES: ${MIN_FREE_BYTES:-5368709120}
+    INSTALL_TIMEOUT_MINUTES: ${INSTALL_TIMEOUT_MINUTES:-90}
+    WORKER_THREADS: ${WORKER_THREADS:-3}
+  secrets: [db_password, app_key]
+  volumes:
+    - app-data:/data
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vmcreator
+      POSTGRES_USER: vmcreator
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vmcreator -d vmcreator"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed"]
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    <<: *app
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)"]
+      interval: 10s
+      retries: 10
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker.main"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time;sys.exit(time.time()-os.path.getmtime('/data/worker.alive')>60)"]
+      interval: 20s
+      retries: 3
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    environment:
+      APP_HOSTNAME: ${APP_HOSTNAME:-localhost}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile"]
+      interval: 60s
+    security_opt: [no-new-privileges:true]
+
+secrets:
+  db_password:
+    file: ./secrets/db_password
+  app_key:
+    file: ./secrets/app_key
+
+volumes:
+  db-data:
+  app-data:
+  caddy-data:

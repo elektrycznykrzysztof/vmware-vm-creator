@@ -1,0 +1,26 @@
+{
+	admin off
+	default_sni {$APP_HOSTNAME:localhost}
+}
+
+https://{$APP_HOSTNAME:localhost} {
+	tls internal
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	handle /api/* {
+		request_body {
+			max_size 9GB
+		}
+		reverse_proxy api:8000
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

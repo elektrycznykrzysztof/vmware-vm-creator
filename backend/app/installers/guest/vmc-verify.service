@@ -1,0 +1,13 @@
+[Unit]
+Description=Jednorazowa weryfikacja wdrozenia VM Creator
+After=network-online.target open-vm-tools.service
+Wants=network-online.target open-vm-tools.service
+ConditionPathExists=!/var/lib/vmc-verified
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/sbin/vmc-verify
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target
